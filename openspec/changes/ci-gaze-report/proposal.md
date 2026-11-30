@@ -4,7 +4,7 @@
 
 Reading Stone exists to let Gaze score TypeScript, but Gaze never runs on Reading Stone itself. Running it on every PR dogfoods the analyzer built from that PR. A bad analyzer change then fails its own report or visibly skews it, and reviewers see CRAP, contract coverage and docs on the code they're reviewing.
 
-`gaze init` is already applied: the agents, commands and the registered `divisor-gaze-testing` reviewer are present, and Gaze v2.5.0 `gaze init --force` changes nothing. `gaze init --ci` skips here because there's no `go.mod`, and Gaze's reusable AI-report workflow is Go-only (unbound-force/gaze#375). So the job lives in this repository (#40).
+`gaze init` is already applied: the agents, commands and the registered `divisor-gaze-testing` reviewer are present, and Gaze v2.5.0 `gaze init --force` changes nothing. Gaze v2.7.0's reusable AI-report workflow supports TypeScript analyzers (unbound-force/gaze#375), and `gaze init --ci` scaffolds a caller for it here. That workflow needs the `opencode-config` secret, which GitHub withholds from fork PRs, where it skips the whole report. Every Reading Stone PR comes from a fork, so the report-only job stays in this repository (#40) and the AI report is added alongside it.
 
 ## What Changes
 
@@ -16,6 +16,8 @@ Reading Stone exists to let Gaze score TypeScript, but Gaze never runs on Readin
   - runs `gaze report ./src/... --analyzer gaze-analyzer-typescript --format=markdown`;
   - writes the report to the job summary and uploads it as an artifact.
 - Report-only: no thresholds, no AI adapter, no secrets.
+- The coverage artifact keeps its `coverage/` prefix, the layout Gaze's reusable workflow downloads into the workspace root.
+- A new `gaze-ai-report` job, which needs `test`, calls `unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml` at v2.7.0 (pinned by commit SHA) with that coverage. It sets up the analyzer with `npm ci && npm run build && npm link` and passes the `OPENCODE_CONFIG_CONTENT` secret. Report-only, like the `gaze` job: no thresholds.
 
 ## Capabilities
 
@@ -30,8 +32,9 @@ None.
 ## Impact
 
 - **Files:** `.github/workflows/ci.yml` only.
-- **Run time:** one more job, about 2 minutes (install, build, Gaze install, a 17-second report).
-- **Release:** the `gaze` job isn't in `release.yml`'s `ci_checks`; releases still require only `test (22)` and `test (24)`.
+- **Run time:** two more jobs. The `gaze` job takes about 2 minutes (install, build, Gaze install, a 17-second report). `gaze-ai-report` takes a minute where it skips, longer where it runs the AI report.
+- **Secrets:** a maintainer stores `OPENCODE_CONFIG_CONTENT` in the repository. Until then, and on every fork PR, `gaze-ai-report` skips its report and passes. Each run that has the secret (pushes to `main`, same-repository branches) spends LLM tokens.
+- **Release:** neither Gaze job is in `release.yml`'s `ci_checks`; releases still require only `test (22)` and `test (24)`.
 - **Gaze protocol contract and package contents:** unchanged.
 
 ## Constitution Alignment
@@ -43,4 +46,5 @@ None.
 - **V. Analysis Safety: PASS.**
   - No new npm dependencies.
   - Gaze is installed by an exact module version, verified by the Go checksum database.
-  - The analyzer reads the repository's own sources statically, and the job holds only `contents: read`.
+  - The analyzer reads the repository's own sources statically, and both jobs hold only `contents: read`.
+  - The AI report hands Reading Stone's own report to opencode, with the job token unset and credentials not persisted, in Gaze's reusable workflow. Analyzed code is never executed.

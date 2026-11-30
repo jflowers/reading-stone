@@ -23,3 +23,17 @@ The `ci` workflow SHALL run Gaze on Reading Stone's own `src/` on every push and
 
 - **WHEN** Gaze completes, whatever its CRAPload, GazeCRAPload or contract coverage
 - **THEN** the `gaze` job passes
+
+### Requirement: Gaze AI report in CI
+
+The `ci` workflow SHALL also call Gaze's reusable AI-report workflow, pinned by commit SHA, with the coverage from the `test` job's Node 24 run and the Reading Stone build from the same commit as `gaze-analyzer-typescript`, over `./src/...`. It SHALL pass the `OPENCODE_CONFIG_CONTENT` secret as `opencode-config`, hold only `contents: read`, and enforce no thresholds.
+
+#### Scenario: A run with the secret gets an AI report
+
+- **WHEN** the `ci` workflow runs with `OPENCODE_CONFIG_CONTENT` available, for example on a push to `main`, and `test (24)` passes
+- **THEN** the `gaze-ai-report` job runs `gaze report --ai=opencode` on `./src/...` with the analyzer built from that commit
+
+#### Scenario: A fork pull request still passes
+
+- **WHEN** the `ci` workflow runs for a pull request from a fork, where GitHub withholds secrets
+- **THEN** `gaze-ai-report` skips its report and passes, and the `gaze` job still publishes its report
