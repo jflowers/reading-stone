@@ -18,4 +18,4 @@
 
 - [x] 3.1 `ci.yml`: stage the coverage artifact so it keeps its `coverage/` prefix; the `gaze` job downloads it to the workspace root and moves to Gaze v2.7.0
 - [x] 3.2 `ci.yml`: a `gaze-ai-report` job (needs `test`, `contents: read`) calls `reusable_gaze_ai_report.yml` at v2.7.0 pinned by SHA, with `analyzer: gaze-analyzer-typescript`, `packages: ./src/...`, `node-version: "24"`, setup `npm ci && npm run build && npm link`, and the `OPENCODE_CONFIG_CONTENT` secret; no thresholds
-- [ ] 3.3 `actionlint` and the CI parity gates pass; on the PR, `gaze` still reports non-zero line coverage and `gaze-ai-report` passes, skipping its report on the fork PR
+- [x] 3.3 `actionlint` and the CI parity gates pass; on the PR, `gaze` still reports non-zero line coverage and `gaze-ai-report` passes, skipping its report on the fork PR
