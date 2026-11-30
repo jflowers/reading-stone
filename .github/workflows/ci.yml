@@ -1,6 +1,7 @@
 # This workflow runs lint, type checking, and tests with coverage on
 # every push and pull request to main, then runs Gaze on reading-stone's
-# own src/ with the analyzer built from the same commit (report-only).
+# own src/ with the analyzer built from the same commit (report-only), and
+# Gaze's AI report where the opencode secret is available.
 name: ci
 
 on:
@@ -44,19 +45,25 @@ jobs:
       - run: npx biome check src/ tests/
       - run: npm run build
       - run: npx vitest run --coverage
-      # The gaze job reads this run's coverage instead of re-running tests.
-      - name: Upload coverage for the gaze job
+      # The gaze jobs read this run's coverage instead of re-running tests.
+      # upload-artifact strips the common parent directory, so stage the
+      # file to keep its coverage/ prefix: both jobs download into the
+      # workspace root, where the analyzer reads coverage/coverage-final.json.
+      - name: Stage coverage for the gaze jobs
+        if: matrix.node-version == '24'
+        run: mkdir -p .gaze-artifact/coverage && cp coverage/coverage-final.json .gaze-artifact/coverage/
+      - name: Upload coverage for the gaze jobs
         if: matrix.node-version == '24'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
-          path: coverage/coverage-final.json
+          path: .gaze-artifact
           if-no-files-found: error
           retention-days: 7
 
-  # Gaze self-report (openspec ci-gaze-report). Gaze's reusable AI-report
-  # workflow is Go-only (unbound-force/gaze#375), so this job runs gaze
-  # directly. Report-only: no thresholds, no AI adapter, no secrets.
+  # Gaze self-report (openspec ci-gaze-report). Report-only: no thresholds,
+  # no AI adapter, no secrets, so it also runs on fork PRs, where the
+  # gaze-ai-report job below gets no secret and skips its report.
   gaze:
     name: gaze report
     needs: test
@@ -65,7 +72,7 @@ jobs:
     permissions:
       contents: read
     env:
-      GAZE_VERSION: v2.5.0
+      GAZE_VERSION: v2.7.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +87,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage
-          path: coverage
+          path: .
       # Without this file the report silently shows 0% line coverage.
       - name: Check coverage is present
         run: test -s coverage/coverage-final.json || { echo "::error::coverage/coverage-final.json is missing or empty"; exit 1; }
@@ -112,6 +119,27 @@ jobs:
           name: gaze-report
           path: gaze-report.md
           retention-days: 30
+
+  # Gaze's AI report over the same coverage and analyzer build. Runs the
+  # report only where OPENCODE_CONFIG_CONTENT is available (pushes to main,
+  # same-repository branches); fork PRs skip it and pass. Report-only.
+  # Bump the SHA, its comment and gaze-version with GAZE_VERSION above.
+  gaze-ai-report:
+    needs: test
+    permissions:
+      contents: read
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@7f39ed8b549cfbe0490ccbaa33afeae14dcfd787 # v2.7.0
+    with:
+      coverage-artifact: coverage
+      gaze-version: v2.7.0
+      analyzer: gaze-analyzer-typescript
+      packages: ./src/...
+      node-version: "24"
+      # The report runs on its own runner: build this commit and put its
+      # gaze-analyzer-typescript bin on PATH (npm link sets the exec bit).
+      setup: npm ci && npm run build && npm link
+    secrets:
+      opencode-config: ${{ secrets.OPENCODE_CONFIG_CONTENT }}
 
   # The one required check: a skipped matrix reports no per-leg checks, so
   # this always runs and fails unless scope succeeded and the test matrix
