@@ -51,13 +51,14 @@ jobs:
       # workspace root, where the analyzer reads coverage/coverage-final.json.
       - name: Stage coverage for the gaze jobs
         if: matrix.node-version == '24'
-        run: mkdir -p .gaze-artifact/coverage && cp coverage/coverage-final.json .gaze-artifact/coverage/
+        run: mkdir -p "$RUNNER_TEMP/gaze-artifact/coverage" && cp coverage/coverage-final.json "$RUNNER_TEMP/gaze-artifact/coverage/"
       - name: Upload coverage for the gaze jobs
         if: matrix.node-version == '24'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
-          path: .gaze-artifact
+          # Not a dot-directory: upload-artifact skips hidden files by default.
+          path: ${{ runner.temp }}/gaze-artifact
           if-no-files-found: error
           retention-days: 7
 
