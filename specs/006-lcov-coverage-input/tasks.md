@@ -42,14 +42,14 @@ description: "Task list for lcov coverage input"
 
 ### Tests (write first; must fail)
 
-- [ ] T004 [P] [US1] Extend tests/coverage.test.ts — selection and lcov end-to-end (FR-001, FR-003; US1 scenarios 1–5; SC-001): selection matrix — Istanbul only (unchanged results), lcov only (lcov entries), both (Istanbul wins, including an invalid `{"statementMap": ` Istanbul document next to a valid lcov → `[]` with no lcov entries), neither (`[]` + exactly the line `reading-stone: no coverage artifact (coverage/coverage-final.json or coverage/lcov.info)`); Bun-shaped and node:test-shaped (`FN`/`FNDA` present) lcov over the same source yield identical entries; `SF` relative, absolute under the realpath root, absolute under a symlinked root spelling, and outside the root (skipped); duplicate `SF` records and relative+absolute spellings of one file merge; `patterns` limit files exactly as `complexity`; `SF` naming a test file or a nonexistent file → no entries, silent; a covered file's record with no owned lines → `total_stmts` 0, `percentage` 0; ordering `(file, start_line, function)` and byte-identical repeat runs; **parity**: for every lcov-covered file, the set of `(file, function, start_line)` equals `complexity`'s `(file, name, line)` set for that file
-- [ ] T005 [P] [US1] Extend tests/server.test.ts — a golden byte-identical `coverage` response over an lcov-only fixture tree through `drive()`, request id echoed, `{"functions": [...]}` envelope
+- [x] T004 [P] [US1] Extend tests/coverage.test.ts — selection and lcov end-to-end (FR-001, FR-003; US1 scenarios 1–5; SC-001): selection matrix — Istanbul only (unchanged results), lcov only (lcov entries), both (Istanbul wins, including an invalid `{"statementMap": ` Istanbul document next to a valid lcov → `[]` with no lcov entries), neither (`[]` + exactly the line `reading-stone: no coverage artifact (coverage/coverage-final.json or coverage/lcov.info)`); Bun-shaped and node:test-shaped (`FN`/`FNDA` present) lcov over the same source yield identical entries; `SF` relative, absolute under the realpath root, absolute under a symlinked root spelling, and outside the root (skipped); duplicate `SF` records and relative+absolute spellings of one file merge; `patterns` limit files exactly as `complexity`; `SF` naming a test file or a nonexistent file → no entries, silent; a covered file's record with no owned lines → `total_stmts` 0, `percentage` 0; ordering `(file, start_line, function)` and byte-identical repeat runs; **parity**: for every lcov-covered file, the set of `(file, function, start_line)` equals `complexity`'s `(file, name, line)` set for that file
+- [x] T005 [P] [US1] Extend tests/server.test.ts — a golden byte-identical `coverage` response over an lcov-only fixture tree through `drive()`, request id echoed, `{"functions": [...]}` envelope
 
 ### Implementation
 
-- [ ] T006 [US1] Modify src/coverage.ts — artifact selection (research R3/R7): `lstat` probes under the realpath root, `ENOENT`-only absence; Istanbul branch is the existing code path unchanged; neither → one diagnostic line, `[]`. Update the module header's consumption / degradation text to name both artifacts (FR-004)
-- [ ] T007 [US1] Modify src/coverage.ts — lcov branch: `readBounded` the artifact; `parseLcov`; resolve each record's `SF` with `containedRelativePath`; merge per file; if no conforming record return `[]` before starting the pipeline (FR-005); else `prepareAnalysis(rootPath, patterns, stderr)`, group records by `relPath`, compute ownership (FR-002), build `CoverageEntry` values (`function` = name, `start_line` = line, `end_line` = line of `node.getEnd()`), sort, serialize; dispose a program-mode context in `finally`
-- [ ] T008 [US1] Run the US1 suites and the existing Istanbul suites; the only pre-existing test allowed to change is any assertion on the absent-artifact diagnostic text (SC-004)
+- [x] T006 [US1] Modify src/coverage.ts — artifact selection (research R3/R7): `lstat` probes under the realpath root, `ENOENT`-only absence; Istanbul branch is the existing code path unchanged; neither → one diagnostic line, `[]`. Update the module header's consumption / degradation text to name both artifacts (FR-004)
+- [x] T007 [US1] Modify src/coverage.ts — lcov branch: `readBounded` the artifact; `parseLcov`; resolve each record's `SF` with `containedRelativePath`; merge per file; if no conforming record return `[]` before starting the pipeline (FR-005); else `prepareAnalysis(rootPath, patterns, stderr)`, group records by `relPath`, compute ownership (FR-002), build `CoverageEntry` values (`function` = name, `start_line` = line, `end_line` = line of `node.getEnd()`), sort, serialize; dispose a program-mode context in `finally`
+- [x] T008 [US1] Run the US1 suites and the existing Istanbul suites; the only pre-existing test allowed to change is any assertion on the absent-artifact diagnostic text (SC-004)
 
 **Checkpoint**: an lcov-only project gets per-function coverage.
 
@@ -61,11 +61,11 @@ description: "Task list for lcov coverage input"
 
 ### Tests (write first; must fail where T007's first cut differs)
 
-- [ ] T009 [US2] Extend tests/coverage.test.ts — the FR-002 normative fixtures as golden values (spec US2 scenarios 1–6; contracts/coverage.md table; SC-002): simple 2/3 → `66.66666666666667`; nested multi-line `outer` 2/2 = 100 and `inner` 1/2 = 50; one-line `outer` 1/1 and `inner` 1/1; unextracted `map` callback folds into `f`, no callback entry; siblings `inc` 0/1 and `dec` 0/1; module-level `DA` line owned by nothing; plus a three-level chain (`a` ⊃ `b` ⊃ `c`, a line strictly interior to `b` and the first line of `c` → owned by `b` and `c`, not `a`)
+- [x] T009 [US2] Extend tests/coverage.test.ts — the FR-002 normative fixtures as golden values (spec US2 scenarios 1–6; contracts/coverage.md table; SC-002): simple 2/3 → `66.66666666666667`; nested multi-line `outer` 2/2 = 100 and `inner` 1/2 = 50; one-line `outer` 1/1 and `inner` 1/1; unextracted `map` callback folds into `f`, no callback entry; siblings `inc` 0/1 and `dec` 0/1; module-level `DA` line owned by nothing; plus a three-level chain (`a` ⊃ `b` ⊃ `c`, a line strictly interior to `b` and the first line of `c` → owned by `b` and `c`, not `a`)
 
 ### Implementation
 
-- [ ] T010 [US2] Finalize the ownership computation in src/coverage.ts to satisfy T009 — nesting by strict `getStart()`/`getEnd()` offset containment, exclusion only for lines strictly interior to a nested record; document the rule and its over-credit trade-off (spec Assumption 4) in the function's doc comment
+- [x] T010 [US2] Finalize the ownership computation in src/coverage.ts to satisfy T009 — nesting by strict `getStart()`/`getEnd()` offset containment, exclusion only for lines strictly interior to a nested record; document the rule and its over-credit trade-off (spec Assumption 4) in the function's doc comment
 
 **Checkpoint**: ownership pinned.
 
@@ -75,11 +75,11 @@ description: "Task list for lcov coverage input"
 
 ### Tests (write first; must fail)
 
-- [ ] T011 [US3] Extend tests/coverage.test.ts — the FR-004 lcov ladder end-to-end with exact stderr lines (US3 scenarios 1–6; SC-003): lcov > 16 MiB → `[]` + the reader's size line only; symlinked lcov → `[]` + reader line; invalid UTF-8 → `[]` + reader line; empty lcov → `[]`, silent; records present, none conforming → `[]` + `reading-stone: skipping coverage/lcov.info: no conforming records`, and the analysis pipeline is not started; one malformed record among good ones → good ones report, silent; unterminated final record → earlier records report + `reading-stone: skipping coverage/lcov.info: unterminated final record`; a file over 50,000 distinct `DA` lines or 5,000 records → that file skipped with `coverage record budget exceeded`; work budget exhaustion → `attribution work budget exceeded`, later smaller files still report, charged in sorted `relPath` order
+- [x] T011 [US3] Extend tests/coverage.test.ts — the FR-004 lcov ladder end-to-end with exact stderr lines (US3 scenarios 1–6; SC-003): lcov > 16 MiB → `[]` + the reader's size line only; symlinked lcov → `[]` + reader line; invalid UTF-8 → `[]` + reader line; empty lcov → `[]`, silent; records present, none conforming → `[]` + `reading-stone: skipping coverage/lcov.info: no conforming records`, and the analysis pipeline is not started; one malformed record among good ones → good ones report, silent; unterminated final record → earlier records report + `reading-stone: skipping coverage/lcov.info: unterminated final record`; a file over 50,000 distinct `DA` lines or 5,000 records → that file skipped with `coverage record budget exceeded`; work budget exhaustion → `attribution work budget exceeded`, later smaller files still report, charged in sorted `relPath` order
 
 ### Implementation
 
-- [ ] T012 [US3] Complete src/coverage.ts's lcov branch for T011: zero-conformance and unterminated diagnostics, per-file caps and the shared work budget with the existing diagnostic strings, deterministic charge order
+- [x] T012 [US3] Complete src/coverage.ts's lcov branch for T011: zero-conformance and unterminated diagnostics, per-file caps and the shared work budget with the existing diagnostic strings, deterministic charge order
 
 **Checkpoint**: every ladder row pinned; no JSON-RPC error from any artifact condition.
 
