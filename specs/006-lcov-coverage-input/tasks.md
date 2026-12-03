@@ -92,7 +92,7 @@ description: "Task list for lcov coverage input"
 - [x] T015 [P] Update AGENTS.md project structure: add `src/lcov.ts` (lcov tracefile parser) and describe `src/coverage.ts` as the Istanbul + lcov coverage parser; "Coverage data parsing" responsibility unchanged
 - [x] T016 Run quickstart.md steps 1–5 against the built server and confirm the expected output; run step 6 (SC-005) against one target `bun:test` repository with gaze 2.7.1 and record the result in the implementation PR description
 - [x] T017 CI parity gate: `npx biome check src/ tests/`, `npm run build`, `npx vitest run --coverage` at the protected 85% thresholds (SC-006) — never lower a gate
-- [ ] T018 Run `uf.review-council` before opening the implementation PR (AGENTS.md Review Council Gate)
+- [x] T018 Run `uf.review-council` before opening the implementation PR (AGENTS.md Review Council Gate)
 
 ---
 
