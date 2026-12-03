@@ -160,7 +160,8 @@ reading-stone/
 │   ├── detector.ts       # Side-effect detection rules + FunctionRecord assembly
 │   ├── complexity.ts     # Cyclomatic complexity engine (ComplexityEntry)
 │   ├── cognitive.ts      # SonarSource cognitive complexity engine (CognitiveRow)
-│   ├── coverage.ts       # Istanbul coverage-final.json artifact parser (CoverageEntry)
+│   ├── coverage.ts       # Coverage artifact parser: Istanbul coverage-final.json or lcov.info (CoverageEntry)
+│   ├── lcov.ts           # lcov tracefile parser (SF/DA/end_of_record records)
 │   ├── doc-coverage.ts   # Exported-symbol documentation coverage (SymbolRow, symbol-surface walk)
 │   ├── quality/          # Test-mapping pipeline (test_mapping method)
 │   │   ├── assertions.ts    # Assertion detection (vitest/jest expect chains, node:assert forms)
@@ -200,17 +201,24 @@ fixed transport bounds (not configurable in v1):
   rejected with `-32600` before parsing.
 - **Method echo cap** — the method name echoed in `-32601` responses is
   truncated to 64 characters.
-- **Coverage semantics** — the `coverage` method reads a pre-existing
-  Istanbul artifact at the fixed location
-  `<root>/coverage/coverage-final.json`. When that artifact is absent,
-  unreadable, or invalid, `coverage` returns `{"functions": []}` and never
+- **Coverage semantics** — the `coverage` method reads one pre-existing
+  artifact at a fixed location: the Istanbul document
+  `<root>/coverage/coverage-final.json` when it exists, otherwise the lcov
+  tracefile `<root>/coverage/lcov.info` (spec 006). Istanbul always wins
+  when present, even if it is invalid — there is no fallback to lcov.
+  From lcov, functions are the same records `complexity` reports, and
+  `covered_stmts`/`total_stmts` count executable lines (`DA` records); a
+  line shared by a function and a nested one counts for both. When no
+  usable artifact exists, `coverage` returns `{"functions": []}` and never
   errors (FR-025). It never runs the project's tests.
 - **Per-request pipeline cost** — each `analyze`, `complexity`,
   `classify_signals`, `test_mapping`, `doc_coverage`, or
   `cognitive_complexity` request boots a fresh TypeScript compiler context
   (tree walk, pre-read, bootstrap, extraction) and disposes it before
   responding; no pipeline state is reused across requests. `coverage`
-  reads a pre-existing artifact and is cheap.
+  from Istanbul reads a pre-existing artifact and is cheap; `coverage`
+  from lcov also runs the analysis pipeline to find function boundaries,
+  at about the cost of `complexity`.
 - **Assertion-library scope** — the `test_mapping` method collects
   assertions from vitest/jest `expect(...)` chains and `node:assert`
   forms only; chai, should.js, and other assertion libraries are never
@@ -243,20 +251,27 @@ fixed transport bounds (not configurable in v1):
   never duplicate rows.
 
 Empty `coverage` results usually mean no artifact exists yet: run the
-project's own test command with an Istanbul reporter writing
-`coverage/coverage-final.json` first, then request `coverage`. When the
+project's own test command with coverage first, then request `coverage`.
+vitest and jest need an Istanbul JSON reporter writing
+`coverage/coverage-final.json`; Bun writes lcov with
+`bun test --coverage --coverage-reporter=lcov`; node:test writes lcov with
+`node --test --experimental-test-coverage --test-reporter=lcov
+--test-reporter-destination=coverage/lcov.info`. With neither artifact,
+Reading Stone writes one stderr line naming both paths. When the
 document parses but no file entry matches the Istanbul shape, or entries
 are skipped for size (per-file record caps, or the document-level
 attribution work budget), Reading Stone says so on stderr — one line per
 skipped document or file — while stdout still carries only the JSON-RPC
-response.
+response. The same holds for lcov: a tracefile with no conforming record,
+or one whose last record lacks `end_of_record` (the complete records
+still report), gets one stderr line.
 
 The read-don't-run coverage behavior is a deliberate, recorded divergence
 from the Gaze analyzer protocol (FR-025), which frames coverage as the
 analyzer being responsible for running the project's tests. Reading Stone
 is static-analysis-only (Constitution Principle V — analyzed code is never
-executed), so it consumes the artifact the project's own test run produced
-instead of producing one itself.
+executed), so it consumes the artifact — Istanbul JSON or lcov — the
+project's own test run produced instead of producing one itself.
 
 When input is malformed, Reading Stone emits a one-line diagnostic to
 **stderr** and continues. **stdout carries only the JSON-RPC response.**

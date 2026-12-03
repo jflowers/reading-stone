@@ -113,7 +113,8 @@ reading-stone/
 │   ├── detector.ts          # Side-effect detection rules + FunctionRecord assembly
 │   ├── complexity.ts        # Cyclomatic complexity engine (ComplexityEntry)
 │   ├── cognitive.ts         # CognitiveRow + serializer, nesting-aware SonarSource walk, entry
-│   ├── coverage.ts          # Istanbul coverage-final.json artifact parser (CoverageEntry)
+│   ├── coverage.ts          # Coverage artifact parser: Istanbul coverage-final.json, else lcov.info by line ownership (CoverageEntry)
+│   ├── lcov.ts              # lcov tracefile parser (SF/DA/end_of_record records; pure)
 │   ├── doc-coverage.ts      # SymbolRow + SymbolKind + serializer, symbol-surface walk, entry
 │   ├── quality/             # Test-mapping pipeline (test_mapping method + analyze wiring)
 │   │   ├── assertions.ts    # Assertion detection (vitest/jest expect chains, node:assert forms)
