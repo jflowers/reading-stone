@@ -11,7 +11,7 @@ Reading Stone exists to let Gaze score TypeScript, but Gaze never runs on Readin
 - `ci.yml`: the `test (24)` leg uploads `coverage/coverage-final.json` as an artifact.
 - A new `gaze` job, which needs `test`:
   - builds Reading Stone and downloads that coverage, failing if the file is missing;
-  - installs Gaze v2.5.0;
+  - installs the pinned Gaze version (v2.5.0 at first; v2.7.0 with the AI report, then v2.7.1, which fixed unset thresholds in the reusable workflow, unbound-force/gaze#458);
   - puts the built `dist/main.js` on PATH as `gaze-analyzer-typescript`;
   - runs `gaze report ./src/... --analyzer gaze-analyzer-typescript --format=markdown`;
   - writes the report to the job summary and uploads it as an artifact.
@@ -35,6 +35,7 @@ None.
 - **Run time:** two more jobs. The `gaze` job takes about 2 minutes (install, build, Gaze install, a 17-second report). `gaze-ai-report` takes a minute where it skips, longer where it runs the AI report.
 - **Secrets:** a maintainer stores `OPENCODE_CONFIG_CONTENT` in the repository. Until then, and on every fork PR, `gaze-ai-report` skips its report and passes. Each run that has the secret (pushes to `main`, same-repository branches) spends LLM tokens.
 - **Release:** neither Gaze job is in `release.yml`'s `ci_checks`; releases still require only `test (22)` and `test (24)`.
+- **Required check:** neither Gaze job is in `ci-ok`'s `needs`. A failing Gaze job shows red on the PR but doesn't block merge; only `CI OK` is required.
 - **Gaze protocol contract and package contents:** unchanged.
 
 ## Constitution Alignment

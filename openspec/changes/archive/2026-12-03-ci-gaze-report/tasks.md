@@ -5,7 +5,7 @@
 - [x] 1.1 `ci.yml`: the `test` job's Node 24 leg uploads `coverage/coverage-final.json` as the `coverage` artifact
 - [x] 1.2 `ci.yml`: a `gaze` job (needs `test`, `contents: read`)
   - builds, downloads the coverage and fails if it's missing;
-  - installs Gaze v2.5.0 and links `dist/main.js` as `gaze-analyzer-typescript`;
+  - installs the pinned Gaze version (v2.5.0 here; moved to v2.7.0 in 3.1, and later to v2.7.1) and links `dist/main.js` as `gaze-analyzer-typescript`;
   - runs `gaze report ./src/... --analyzer gaze-analyzer-typescript --format=markdown`;
   - writes the report to the job summary and uploads it as the `gaze-report` artifact.
 
