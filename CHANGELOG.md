@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `coverage` reads the lcov tracefile `coverage/lcov.info` when
+  `coverage/coverage-final.json` is absent, so `bun:test` and
+  `node:test` projects get per-function coverage without c8 (spec 006).
+  Istanbul JSON keeps precedence when present. lcov functions are the
+  records `complexity` reports, and `covered_stmts`/`total_stmts` count
+  executable lines; a line shared by nested functions counts for each.
+  A truncated tracefile keeps its complete records with one stderr line.
+- With no coverage artifact at all, `coverage` writes one stderr line
+  naming both paths (it still returns `{"functions": []}`).
+
 ### Changed
 
 - Releases take their version from the tag given to the `release`

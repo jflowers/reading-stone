@@ -23,7 +23,11 @@
  *
  * The artifact is untrusted input (Constitution Principle V): the numeric
  * patterns are anchored and digit-only (no backtracking hazard), and both
- * numbers must be safe integers after conversion.
+ * numbers must be safe integers after conversion. Memory: the parse holds
+ * one map per conforming record and one entry per distinct `DA` line before
+ * the caller's per-file caps apply — bounded by the 16 MiB read cap, a
+ * transient amplification comparable to the Istanbul path's `JSON.parse`
+ * of the same budget, released when the request returns.
  */
 
 /**
