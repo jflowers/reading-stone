@@ -1,6 +1,7 @@
 # Contract: `coverage` method (JSON-RPC)
 
 **Feature Branch**: `002-analysis-engine`
+**Amended by**: [specs/006-lcov-coverage-input/contracts/coverage.md](../../006-lcov-coverage-input/contracts/coverage.md) — lcov input when `coverage-final.json` is absent; artifact selection, the lcov ladder, and line ownership are pinned there.
 **Protocol pin**: Gaze analyzer protocol v1.2.0
 **Capability**: none — `coverage` is a core method, not gated by a
 capability flag (FR-028)
