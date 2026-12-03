@@ -19,7 +19,7 @@ description: "Task list for lcov coverage input"
 
 ## Phase 1: Setup
 
-- [ ] T001 Verify the baseline: `npm ci`, `npx biome check src/ tests/`, `npm run build`, `npx vitest run --coverage` all pass (CI parity gate; derive from `.github/workflows/ci.yml`)
+- [x] T001 Verify the baseline: `npm ci`, `npx biome check src/ tests/`, `npm run build`, `npx vitest run --coverage` all pass (CI parity gate; derive from `.github/workflows/ci.yml`)
 
 ---
 
@@ -27,8 +27,8 @@ description: "Task list for lcov coverage input"
 
 **Purpose**: a pure parser every story uses.
 
-- [ ] T002 [P] Create tests/lcov.test.ts (data-model.md LcovRecord grammar; FR-001, FR-004): `parseLcov(text)` returns `{records, recordCount, unterminated}`; `SF`/`DA`/`end_of_record` parsed; `DA` with checksum accepted; `DA` line `0`, negative, non-digit, or beyond `Number.MAX_SAFE_INTEGER` and count non-digit → record non-conforming; empty `SF` → non-conforming; `SF` inside an open record → previous record non-conforming, new one opens; EOF with an open record → `unterminated: true`, record excluded; CRLF handled; blank, `TN`, `VER`, `FN`, `FNDA`, `FNF`, `FNH`, `BRDA`, `BRF`, `BRH`, `LF`, `LH`, unknown lines ignored; `DA`/`end_of_record` outside a record ignored; repeated `DA` for one line ORs coverage; `recordCount` counts opened records; empty text → zero records
-- [ ] T003 Create src/lcov.ts — `parseLcov` per T002 (pure, no I/O, no regex backtracking hazards: anchored digit-only patterns), with module and function doc comments citing spec 006 FR-001/FR-004 and research R2/R5
+- [x] T002 [P] Create tests/lcov.test.ts (data-model.md LcovRecord grammar; FR-001, FR-004): `parseLcov(text)` returns `{records, recordCount, unterminated}`; `SF`/`DA`/`end_of_record` parsed; `DA` with checksum accepted; `DA` line `0`, negative, non-digit, or beyond `Number.MAX_SAFE_INTEGER` and count non-digit → record non-conforming; empty `SF` → non-conforming; `SF` inside an open record → previous record non-conforming, new one opens; EOF with an open record → `unterminated: true`, record excluded; CRLF handled; blank, `TN`, `VER`, `FN`, `FNDA`, `FNF`, `FNH`, `BRDA`, `BRF`, `BRH`, `LF`, `LH`, unknown lines ignored; `DA`/`end_of_record` outside a record ignored; repeated `DA` for one line ORs coverage; `recordCount` counts opened records; empty text → zero records
+- [x] T003 Create src/lcov.ts — `parseLcov` per T002 (pure, no I/O, no regex backtracking hazards: anchored digit-only patterns), with module and function doc comments citing spec 006 FR-001/FR-004 and research R2/R5
 
 **Checkpoint**: parser green in isolation.
 
