@@ -1,23 +1,39 @@
-import { resolve } from "node:path";
+import { lstat } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import type { Writable } from "node:stream";
 
-import { normalizePatterns, pathInScope } from "./analysis.js";
+import { normalizePatterns, pathInScope, prepareAnalysis } from "./analysis.js";
 import { resolveRoot } from "./discovery.js";
+import { collectSources, type ExtractionRecord } from "./extract.js";
 import { relativeUnderBase } from "./internal.js";
+import { parseLcov } from "./lcov.js";
 import { MAX_FILE_BYTES, readBounded } from "./safeio.js";
 
 /**
- * The Istanbul coverage artifact parser (FR-023–FR-026; research R10;
- * data-model.md's Istanbul document model; Constitution Principles I, II,
- * and V). `parseCoverage` (T028) reads the pre-existing
- * `<root>/coverage/coverage-final.json` — the conventional output location
- * for both vitest's and jest's Istanbul JSON reporters — and attributes
- * each statement to its innermost enclosing function.
+ * The coverage artifact parser: Istanbul JSON (spec 002 FR-023–FR-026;
+ * research R10; data-model.md's Istanbul document model) and lcov (spec
+ * 006 FR-001–FR-005; Constitution Principles I, II, and V).
  *
- * **Consumption, never production** (FR-025 — the constitution's required
- * conflict-resolution record): the analyzer never runs the analyzed
- * project's tests and never collects coverage itself. The artifact is the
- * pre-existing output of the project's own test run, read through the
+ * **Artifact selection** (spec 006 FR-001): `parseCoverage` reads the
+ * pre-existing `<root>/coverage/coverage-final.json` — the conventional
+ * output location for vitest's and jest's Istanbul JSON reporters — when a
+ * directory entry exists there, attributing each statement to its
+ * innermost enclosing fnMap function. Otherwise it reads
+ * `<root>/coverage/lcov.info` (Bun, node:test, c8) and attributes each
+ * `DA` line to the extraction records `complexity` reports, by line
+ * ownership (see `parseLcovCoverage`). With neither present it writes one
+ * diagnostic line and reports empty coverage. Exactly one artifact answers
+ * each request; a present-but-unusable Istanbul artifact never falls back
+ * to lcov. Everything below describes the Istanbul path unless it names
+ * lcov.
+ *
+ * **Consumption, never production** (spec 002 FR-025 as amended by spec
+ * 006 FR-004 — the constitution's required conflict-resolution record):
+ * the analyzer never runs the analyzed project's tests and never collects
+ * coverage itself. Either artifact is the pre-existing output of the
+ * project's own test run; the lcov path additionally parses the analyzed
+ * sources through the shared analysis pipeline, never executing them. The
+ * Istanbul document is read through the
  * bounded safe reader at the full 16 MiB budget — JSON cannot parse from a
  * truncated prefix, the `package.json` precedent — so analyzed code is
  * never executed (Principle V) and no single artifact can dominate memory.
@@ -82,6 +98,13 @@ import { MAX_FILE_BYTES, readBounded } from "./safeio.js";
  * coverage elsewhere report empty coverage; documented limitation).
  */
 const COVERAGE_ARTIFACT_PATH = "coverage/coverage-final.json";
+
+/**
+ * The lcov artifact location (spec 006 FR-001; Assumption 2): Bun's and
+ * c8's default, and node:test's lcov reporter destination by convention.
+ * Read only when the Istanbul artifact is absent; not configurable in v1.
+ */
+const LCOV_ARTIFACT_PATH = "coverage/lcov.info";
 
 /**
  * The end-of-line sentinel a null or absent END column normalizes to (the
@@ -188,6 +211,59 @@ export async function parseCoverage(
   // arithmetic, before its step-2 realpath. Document keys are contained
   // against it alongside the canonical form (see containedRelativePath).
   const logicalRoot = resolve(rootPath);
+  // Artifact selection (spec 006 FR-001; research R3/R7): presence alone
+  // decides, so exactly one artifact answers each request and a broken
+  // Istanbul document never falls back to a possibly stale lcov file.
+  if (await artifactPresent(realRoot, COVERAGE_ARTIFACT_PATH)) {
+    return parseIstanbulCoverage(realRoot, logicalRoot, patterns, stderr);
+  }
+  if (await artifactPresent(realRoot, LCOV_ARTIFACT_PATH)) {
+    return parseLcovCoverage(rootPath, realRoot, logicalRoot, patterns, stderr);
+  }
+  stderr.write(
+    `reading-stone: no coverage artifact (${COVERAGE_ARTIFACT_PATH} or ${LCOV_ARTIFACT_PATH})\n`,
+  );
+  return [];
+}
+
+/**
+ * Whether a directory entry exists at `relPath` under the root (spec 006
+ * research R3): `lstat` without following a final symlink, and only
+ * `ENOENT` means absent. Any other outcome — a symlink, a directory, a
+ * permission error — selects the artifact, and `readBounded` then reports
+ * its condition with its own one diagnostic line.
+ *
+ * @param realRoot The realpath-resolved analysis root.
+ * @param relPath The artifact's root-relative path.
+ * @returns Whether the artifact counts as present.
+ */
+async function artifactPresent(realRoot: string, relPath: string): Promise<boolean> {
+  try {
+    await lstat(join(realRoot, relPath));
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
+/**
+ * The Istanbul path (spec 002 FR-023–FR-026, unchanged by spec 006): reads
+ * `coverage/coverage-final.json` and attributes statements to fnMap
+ * functions. See the module header for the ladder and bounds.
+ *
+ * @param realRoot The realpath-resolved analysis root.
+ * @param logicalRoot The request's cwd-resolved root spelling.
+ * @param patterns The raw `patterns` parameter value.
+ * @param stderr Injected diagnostic sink.
+ * @returns The serialized coverage entries, `(file, start_line,
+ * function)`-sorted; empty on every degradation-ladder rung.
+ */
+async function parseIstanbulCoverage(
+  realRoot: string,
+  logicalRoot: string,
+  patterns: unknown,
+  stderr: Writable,
+): Promise<readonly Record<string, unknown>[]> {
   // The artifact is read through the bounded safe reader at the full 16 MiB
   // budget: JSON cannot parse from a truncated prefix, so a smaller marker
   // budget (the generated-marker precedent) is useless here — the package.json
@@ -667,6 +743,290 @@ function compareFnMapKeys(
     return a[0] < b[0] ? -1 : 1;
   }
   return 0;
+}
+
+// ---------------------------------------------------------------------------
+// lcov input (spec 006 FR-001–FR-005; contracts/coverage.md; research R4–R6)
+// ---------------------------------------------------------------------------
+
+/**
+ * The lcov path (spec 006): reads `coverage/lcov.info`, merges its
+ * conforming records per root-relative file, and attributes each `DA` line
+ * to the extraction records `complexity` reports for the same request, by
+ * line ownership (`lineOwners`). Function boundaries never come from the
+ * tracefile — Bun omits `FN` records — so `function` and `start_line` equal
+ * `complexity`'s `name` and `line`, the key Gaze joins coverage on.
+ *
+ * Consumption, never production (spec 006 FR-004, amending FR-025): the
+ * tracefile is the project's own test-run output, and the sources are only
+ * parsed — through `prepareAnalysis`'s bounded reads and AST depth budget —
+ * never executed. The pipeline starts only once the tracefile has yielded
+ * an in-scope file to report (FR-005).
+ *
+ * Ladder: a bounded-reader skip → `[]` after the reader's own line; a
+ * tracefile ending inside a record keeps the complete records and writes
+ * one `unterminated final record` line; records present but none
+ * conforming → `[]` plus one `no conforming records` line; an empty
+ * tracefile is silent. Per-file record caps and the shared attribution
+ * work budget reuse the Istanbul limits and diagnostic strings.
+ *
+ * @param rootPath The request's raw root, handed to `prepareAnalysis`.
+ * @param realRoot The realpath-resolved analysis root.
+ * @param logicalRoot The request's cwd-resolved root spelling.
+ * @param patterns The raw `patterns` parameter value.
+ * @param stderr Injected diagnostic sink.
+ * @returns The serialized coverage entries, `(file, start_line,
+ * function)`-sorted.
+ */
+async function parseLcovCoverage(
+  rootPath: string,
+  realRoot: string,
+  logicalRoot: string,
+  patterns: unknown,
+  stderr: Writable,
+): Promise<readonly Record<string, unknown>[]> {
+  const text = await readBounded(realRoot, LCOV_ARTIFACT_PATH, MAX_FILE_BYTES, stderr);
+  if (text === null) {
+    return [];
+  }
+  const document = parseLcov(text);
+  if (document.unterminated) {
+    stderr.write(
+      `reading-stone: skipping ${LCOV_ARTIFACT_PATH}: unterminated final record\n`,
+    );
+  }
+  // Records that opened, did not conform, and were not the truncated tail:
+  // their presence with zero conforming records is the emitter-mismatch
+  // signature the Istanbul path also reports.
+  const nonConforming =
+    document.recordCount - document.records.length - (document.unterminated ? 1 : 0);
+  if (document.records.length === 0) {
+    if (nonConforming > 0) {
+      stderr.write(
+        `reading-stone: skipping ${LCOV_ARTIFACT_PATH}: no conforming records\n`,
+      );
+    }
+    return [];
+  }
+  // Merge per root-relative file (spec 006 edge cases): duplicate records
+  // and relative/absolute spellings of one file union their lines, a line
+  // covered when any count was > 0. Out-of-root and out-of-scope paths drop.
+  const patternSet = normalizePatterns(patterns);
+  const merged = new Map<string, Map<number, boolean>>();
+  for (const record of document.records) {
+    const relPath = containedRelativePath(realRoot, logicalRoot, record.sourcePath);
+    if (relPath === null || !pathInScope(relPath, patternSet)) {
+      continue;
+    }
+    let lines = merged.get(relPath);
+    if (lines === undefined) {
+      lines = new Map();
+      merged.set(relPath, lines);
+    }
+    for (const [line, covered] of record.lines) {
+      lines.set(line, (lines.get(line) ?? false) || covered);
+    }
+  }
+  if (merged.size === 0) {
+    return [];
+  }
+  const prepared = await prepareAnalysis(rootPath, patterns, stderr);
+  try {
+    const sources = new Map(collectSources(prepared.rootPath, prepared.context));
+    const recordsByFile = new Map<string, ExtractionRecord[]>();
+    for (const record of prepared.records) {
+      const group = recordsByFile.get(record.relPath);
+      if (group === undefined) {
+        recordsByFile.set(record.relPath, [record]);
+      } else {
+        group.push(record);
+      }
+    }
+    const entries: CoverageEntry[] = [];
+    let attributionWorkRemaining = MAX_ATTRIBUTION_WORK;
+    // Sorted relPath order: the work budget's admission order is then a
+    // deterministic function of the tree, never of tracefile order.
+    for (const relPath of [...merged.keys()].sort(compareStrings)) {
+      const records = recordsByFile.get(relPath);
+      const sourceFile = sources.get(relPath);
+      if (records === undefined || sourceFile === undefined) {
+        continue; // Not in the source arm, or no function-likes: silent.
+      }
+      const lines = merged.get(relPath) as Map<number, boolean>;
+      if (
+        lines.size > MAX_STATEMENTS_PER_FILE_ENTRY ||
+        records.length > MAX_FUNCTIONS_PER_FILE_ENTRY
+      ) {
+        stderr.write(
+          `reading-stone: skipping ${relPath}: coverage record budget exceeded\n`,
+        );
+        continue;
+      }
+      const attributionWork = lines.size * records.length;
+      if (attributionWork > attributionWorkRemaining) {
+        stderr.write(
+          `reading-stone: skipping ${relPath}: attribution work budget exceeded\n`,
+        );
+        continue;
+      }
+      attributionWorkRemaining -= attributionWork;
+      const spans = records.map((record) => recordSpan(record, sourceFile));
+      for (const entry of lcovEntriesFor(relPath, spans, lines)) {
+        entries.push(entry);
+      }
+    }
+    entries.sort(compareEntries);
+    return entries.map(serializeCoverageEntry);
+  } finally {
+    if (prepared.context.mode === "program") {
+      prepared.context.dispose();
+    }
+  }
+}
+
+/** The source file type `collectSources` yields, as `recordSpan` needs it. */
+type WalkedSourceFile = ReturnType<typeof collectSources>[number][1];
+
+/**
+ * One extraction record's extent for line ownership: its identity, its
+ * 1-based first and last lines, and its character-offset range (nesting is
+ * decided by strict offset containment, so siblings sharing a line never
+ * nest).
+ */
+interface RecordSpan {
+  readonly name: string;
+  readonly line: number;
+  readonly endLine: number;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Measures one record: `line` is the extraction line (the `complexity`
+ * line), `endLine` the line holding the node's end.
+ *
+ * @param record The extraction record.
+ * @param sourceFile The record's parsed source file.
+ * @returns The record's span.
+ */
+function recordSpan(
+  record: ExtractionRecord,
+  sourceFile: WalkedSourceFile,
+): RecordSpan {
+  const start = record.node.getStart(sourceFile);
+  const end = record.node.getEnd();
+  return {
+    name: record.name,
+    line: record.line,
+    endLine: sourceFile.getLineAndCharacterOfPosition(end).line + 1,
+    start,
+    end,
+  };
+}
+
+/**
+ * Whether `outer`'s offset range strictly contains `inner`'s.
+ *
+ * @param outer The candidate enclosing span.
+ * @param inner The candidate nested span.
+ * @returns Whether `inner` lies within `outer` and the ranges differ.
+ */
+function strictlyContains(outer: RecordSpan, inner: RecordSpan): boolean {
+  return (
+    outer.start <= inner.start &&
+    inner.end <= outer.end &&
+    (outer.start !== inner.start || outer.end !== inner.end)
+  );
+}
+
+/**
+ * The owners of one `DA` line (spec 006 FR-002, line ownership): every
+ * span whose line range contains the line, except a span that strictly
+ * contains a span for which the line is strictly interior (after its first
+ * line, before its last). Such interior spans form a chain — each covers the
+ * whole line — so excluding exactly the spans that contain the innermost
+ * one is equivalent to the spec's rule, in one pass over the candidates.
+ *
+ * On a line without nesting this is the Istanbul innermost rule; on a line
+ * holding source of several functions, each of them owns it. lcov has one
+ * count per line, so a nested function sharing a line with its parent is
+ * credited for that line even when only the parent ran — a documented
+ * over-credit (spec 006 Assumption 4) preferred to scoring a function that
+ * ran at 0%.
+ *
+ * @param spans The file's record spans.
+ * @param line The 1-based `DA` line.
+ * @returns The owning spans.
+ */
+function lineOwners(spans: readonly RecordSpan[], line: number): RecordSpan[] {
+  const containing = spans.filter((span) => span.line <= line && line <= span.endLine);
+  let innermostInterior: RecordSpan | null = null;
+  for (const span of containing) {
+    if (span.line < line && line < span.endLine) {
+      if (innermostInterior === null || strictlyContains(innermostInterior, span)) {
+        innermostInterior = span;
+      }
+    }
+  }
+  if (innermostInterior === null) {
+    return containing;
+  }
+  const interior = innermostInterior;
+  return containing.filter((span) => !strictlyContains(span, interior));
+}
+
+/**
+ * Builds one file's lcov entries: one per extraction record, counting the
+ * lines it owns — records owning none report `total_stmts` 0 and exactly
+ * `percentage` 0 (the Istanbul empty-body precedent).
+ *
+ * @param relPath The file's root-relative POSIX path.
+ * @param spans The file's record spans.
+ * @param lines The merged `DA` lines: line → covered.
+ * @returns One coverage entry per record.
+ */
+function lcovEntriesFor(
+  relPath: string,
+  spans: readonly RecordSpan[],
+  lines: ReadonlyMap<number, boolean>,
+): CoverageEntry[] {
+  const covered = new Map<RecordSpan, number>();
+  const total = new Map<RecordSpan, number>();
+  for (const [line, isCovered] of lines) {
+    for (const owner of lineOwners(spans, line)) {
+      total.set(owner, (total.get(owner) ?? 0) + 1);
+      if (isCovered) {
+        covered.set(owner, (covered.get(owner) ?? 0) + 1);
+      }
+    }
+  }
+  return spans.map((span) => {
+    const totalLines = total.get(span) ?? 0;
+    const coveredLines = covered.get(span) ?? 0;
+    return {
+      file: relPath,
+      function: span.name,
+      start_line: span.line,
+      end_line: span.endLine,
+      covered_stmts: coveredLines,
+      total_stmts: totalLines,
+      percentage: totalLines === 0 ? 0 : (coveredLines * 100) / totalLines,
+    };
+  });
+}
+
+/**
+ * Code-unit string comparison (never locale-dependent).
+ *
+ * @param a Left string.
+ * @param b Right string.
+ * @returns Negative, zero, or positive.
+ */
+function compareStrings(a: string, b: string): number {
+  if (a === b) {
+    return 0;
+  }
+  return a < b ? -1 : 1;
 }
 
 // ---------------------------------------------------------------------------

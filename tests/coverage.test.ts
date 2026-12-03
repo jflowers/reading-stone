@@ -74,9 +74,19 @@
 // — each crossed by exactly one record or work unit).
 
 import { realpathSync } from "node:fs";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { computeComplexity } from "../src/complexity.js";
 import { parseCoverage } from "../src/coverage.js";
 import {
   createFixtureTree,
@@ -1426,6 +1436,10 @@ describe("degradation ladder (FR-025; US4 scenarios 3-4)", () => {
     const root = await makeTree({ "src/utils/math.ts": MATH_SOURCE });
     const run = await coverageTree(root);
     expect(run.entries).toEqual([]);
+    // Spec 006 FR-004: with no lcov either, one line names both paths.
+    expect(run.stderr()).toBe(
+      "reading-stone: no coverage artifact (coverage/coverage-final.json or coverage/lcov.info)\n",
+    );
   });
 
   it.each([
@@ -1476,4 +1490,553 @@ describe("degradation ladder (FR-025; US4 scenarios 3-4)", () => {
       }
     },
   );
+});
+
+// ===========================================================================
+// Spec 006 — lcov coverage input (T004, T009, T011; FR-001–FR-005;
+// contracts/coverage.md). Every tracefile is hand-authored in the Bun or
+// node:test shape; sources are planted because lcov functions come from the
+// extraction table, never from the tracefile.
+// ===========================================================================
+
+const NO_ARTIFACT_LINE =
+  "reading-stone: no coverage artifact (coverage/coverage-final.json or coverage/lcov.info)\n";
+
+/** Joins source lines with a trailing newline; index + 1 is the line number. */
+function source(...lines: string[]): string {
+  return `${lines.join("\n")}\n`;
+}
+
+/** One lcov record from an SF path and [line, count] pairs. */
+function lcovRecord(
+  sourcePath: string,
+  lines: ReadonlyArray<readonly [number, number]>,
+): string {
+  const das = lines.map(([line, count]) => `DA:${line},${count}`).join("\n");
+  return `SF:${sourcePath}\n${das}${das.length > 0 ? "\n" : ""}end_of_record\n`;
+}
+
+const SIMPLE_SOURCE = source("export function a() {", "  return 1;", "}");
+
+const LCOV_NESTED_SOURCE = source(
+  "export function outer() {",
+  "  const inner = () => {",
+  "    return 1;",
+  "  };",
+  "  return inner();",
+  "}",
+);
+
+/** Projects entries to [function, covered, total, percentage] for compact assertions. */
+function counts(
+  entries: readonly WireEntry[],
+): Array<[string, number, number, number]> {
+  return entries.map((entry) => [
+    entry.function,
+    entry.covered_stmts,
+    entry.total_stmts,
+    entry.percentage,
+  ]);
+}
+
+describe("artifact selection (spec 006 FR-001; research R3, R7)", () => {
+  it("neither artifact: empty coverage plus exactly one line naming both paths", async () => {
+    const root = await makeTree({ "src/a.ts": SIMPLE_SOURCE });
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe(NO_ARTIFACT_LINE);
+  });
+
+  it("lcov only: entries come from the tracefile", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": lcovRecord("src/a.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root);
+    expect(counts(run.entries)).toEqual([["a", 1, 1, 100]]);
+    expect(run.stderr()).toBe("");
+  });
+
+  it("both artifacts: Istanbul wins and lcov is never read", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/coverage-final.json": "{}",
+      "coverage/lcov.info": lcovRecord("src/a.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe("");
+  });
+
+  it("an unparseable Istanbul document next to a valid lcov: no fallback", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/coverage-final.json": '{"statementMap": ',
+      "coverage/lcov.info": lcovRecord("src/a.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+  });
+});
+
+describe("lcov end-to-end (spec 006 US1; FR-001, FR-003)", () => {
+  it("a Bun-shaped and a node:test-shaped tracefile over the same source yield identical entries", async () => {
+    const bunRoot = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info":
+        "TN:\nSF:src/a.ts\nFNF:1\nFNH:1\nDA:1,1\nDA:2,1\nDA:3,0\nLF:3\nLH:2\nend_of_record\n",
+    });
+    const nodeRoot = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": "",
+    });
+    // node:test keys SF absolutely and carries FN/FNDA/BRF/BRH records.
+    await writeFile(
+      join(nodeRoot, "coverage", "lcov.info"),
+      `TN:\nSF:${join(nodeRoot, "src/a.ts")}\nFN:1,a\nFNDA:1,a\nFNF:1\nFNH:1\nBRF:0\nBRH:0\nDA:1,1\nDA:2,1\nDA:3,0\nLH:2\nLF:3\nend_of_record\n`,
+    );
+    const bun = await coverageTree(bunRoot);
+    const node = await coverageTree(nodeRoot);
+    expect(bun.entries).toEqual(node.entries);
+    expect(bun.entries).toEqual([
+      {
+        file: "src/a.ts",
+        function: "a",
+        start_line: 1,
+        end_line: 3,
+        covered_stmts: 2,
+        total_stmts: 3,
+        percentage: 66.66666666666667,
+      },
+    ]);
+  });
+
+  it("SF paths under the request's symlinked root spelling resolve; paths outside the root skip", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "src/b.ts": SIMPLE_SOURCE,
+    });
+    const linkParent = await mkdtemp(join(tmpdir(), "reading-stone-link-"));
+    registerCleanup(() => rm(linkParent, { recursive: true, force: true }));
+    const linkRoot = join(linkParent, "linked");
+    await symlink(root, linkRoot);
+    await mkdir(join(root, "coverage"), { recursive: true });
+    await writeFile(
+      join(root, "coverage", "lcov.info"),
+      lcovRecord(join(linkRoot, "src/a.ts"), [[2, 1]]) +
+        lcovRecord(join(root, "src/b.ts"), [[2, 0]]) +
+        lcovRecord("/definitely/outside/src/a.ts", [[2, 0]]) +
+        lcovRecord("../escape.ts", [[1, 1]]),
+    );
+    const sink = memorySink();
+    const result = extractEntries(
+      await parseCoverage(linkRoot, undefined, sink.stream),
+    );
+    expect(
+      result.map((entry) => [entry.file, entry.covered_stmts, entry.total_stmts]),
+    ).toEqual([
+      ["src/a.ts", 1, 1],
+      ["src/b.ts", 0, 1],
+    ]);
+    expect(sink.text()).toBe("");
+  });
+
+  it("duplicate records and relative/absolute spellings of one file merge: a line counts once, covered if any count > 0", async () => {
+    const root = await makeTree({ "src/a.ts": SIMPLE_SOURCE });
+    await mkdir(join(root, "coverage"), { recursive: true });
+    await writeFile(
+      join(root, "coverage", "lcov.info"),
+      lcovRecord("src/a.ts", [
+        [1, 0],
+        [2, 0],
+      ]) +
+        lcovRecord(join(root, "src/a.ts"), [
+          [2, 4],
+          [3, 0],
+        ]),
+    );
+    const run = await coverageTree(root);
+    expect(counts(run.entries)).toEqual([["a", 1, 3, 100 / 3]]);
+  });
+
+  it("patterns limit files exactly as complexity does", async () => {
+    const root = await makeTree({
+      "src/keep/a.ts": SIMPLE_SOURCE,
+      "src/drop/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info":
+        lcovRecord("src/keep/a.ts", [[2, 1]]) + lcovRecord("src/drop/a.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root, ["./src/keep/..."]);
+    expect(run.entries.map((entry) => entry.file)).toEqual(["src/keep/a.ts"]);
+  });
+
+  it("an SF naming a test file or a missing file reports nothing, silently", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "src/a.test.ts": source("export function helper() {", "  return 1;", "}"),
+      "coverage/lcov.info":
+        lcovRecord("src/a.test.ts", [[2, 1]]) + lcovRecord("src/ghost.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe("");
+  });
+
+  it("a covered file's record that owns no DA line reports total 0 and percentage exactly 0", async () => {
+    const root = await makeTree({
+      "src/two.ts": source(
+        "export function a() {",
+        "  return 1;",
+        "}",
+        "export function b() {}",
+      ),
+      "coverage/lcov.info": lcovRecord("src/two.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root);
+    expect(counts(run.entries)).toEqual([
+      ["a", 1, 1, 100],
+      ["b", 0, 0, 0],
+    ]);
+  });
+
+  it("entries order by (file, start_line, function) and repeat runs are byte-identical", async () => {
+    const root = await makeTree({
+      "src/z.ts": SIMPLE_SOURCE,
+      "src/m.ts": LCOV_NESTED_SOURCE,
+      "coverage/lcov.info":
+        lcovRecord("src/z.ts", [[2, 1]]) +
+        lcovRecord("src/m.ts", [
+          [5, 1],
+          [3, 0],
+          [2, 1],
+        ]),
+    });
+    const first = await coverageTree(root);
+    const second = await coverageTree(root);
+    expect(JSON.stringify(first.entries)).toBe(JSON.stringify(second.entries));
+    expect(
+      first.entries.map((entry) => [entry.file, entry.start_line, entry.function]),
+    ).toEqual([
+      ["src/m.ts", 1, "outer"],
+      ["src/m.ts", 2, "inner"],
+      ["src/z.ts", 1, "a"],
+    ]);
+  });
+
+  it("parity: (file, function, start_line) equals complexity's (file, name, line) for every covered file", async () => {
+    const files = {
+      "src/nested.ts": LCOV_NESTED_SOURCE,
+      "src/shapes.ts": source(
+        "export class Box {",
+        "  constructor(private v: number) {}",
+        "  get value() {",
+        "    return this.v;",
+        "  }",
+        "  map(fn: (n: number) => number) {",
+        "    return new Box(fn(this.v));",
+        "  }",
+        "}",
+        "export const ops = { inc: (n: number) => n + 1, dec: (n: number) => n - 1 };",
+        "export default function () {",
+        "  return [1, 2].map((x) => x * 2);",
+        "}",
+      ),
+    };
+    const root = await makeTree({
+      ...files,
+      "coverage/lcov.info":
+        lcovRecord("src/nested.ts", [[2, 1]]) + lcovRecord("src/shapes.ts", [[4, 1]]),
+    });
+    const coverageRun = await coverageTree(root);
+    const complexity = (await computeComplexity(
+      root,
+      undefined,
+      memorySink().stream,
+    )) as ReadonlyArray<{
+      file: string;
+      name: string;
+      line: number;
+    }>;
+    const fromCoverage = coverageRun.entries.map((entry) =>
+      JSON.stringify([entry.file, entry.function, entry.start_line]),
+    );
+    const fromComplexity = complexity.map((entry) =>
+      JSON.stringify([entry.file, entry.name, entry.line]),
+    );
+    expect(fromCoverage.length).toBeGreaterThan(0);
+    expect(new Set(fromCoverage)).toEqual(new Set(fromComplexity));
+  });
+});
+
+describe("line ownership — normative fixtures (spec 006 FR-002; US2 scenarios 1-6)", () => {
+  async function ownership(
+    text: string,
+    lines: ReadonlyArray<readonly [number, number]>,
+  ): Promise<Array<[string, number, number, number]>> {
+    const root = await makeTree({
+      "src/f.ts": text,
+      "coverage/lcov.info": lcovRecord("src/f.ts", lines),
+    });
+    return counts((await coverageTree(root)).entries);
+  }
+
+  it("1. simple: 2 of 3 lines → 66.66666666666667", async () => {
+    expect(
+      await ownership(SIMPLE_SOURCE, [
+        [1, 1],
+        [2, 1],
+        [3, 0],
+      ]),
+    ).toEqual([["a", 2, 3, 66.66666666666667]]);
+  });
+
+  it("2. nested multi-line: a nested record's first line is shared, its interior is its own", async () => {
+    expect(
+      await ownership(LCOV_NESTED_SOURCE, [
+        [2, 1],
+        [3, 0],
+        [5, 1],
+      ]),
+    ).toEqual([
+      ["outer", 2, 2, 100],
+      ["inner", 1, 2, 50],
+    ]);
+  });
+
+  it("3. one line, two records: both own it", async () => {
+    expect(
+      await ownership(
+        source("export function outer() { const inner = () => 1; return inner(); }"),
+        [[1, 1]],
+      ),
+    ).toEqual([
+      // Same start line: the (file, start_line, function) order sorts by name.
+      ["inner", 1, 1, 100],
+      ["outer", 1, 1, 100],
+    ]);
+  });
+
+  it("4. an unextracted callback folds into its enclosing record and yields no entry", async () => {
+    expect(
+      await ownership(
+        source(
+          "export function f(xs: number[]) {",
+          "  return xs.map((x) => x * 2);",
+          "}",
+        ),
+        [[2, 1]],
+      ),
+    ).toEqual([["f", 1, 1, 100]]);
+  });
+
+  it("5. siblings on one line both own it", async () => {
+    expect(
+      await ownership(
+        source(
+          "export const ops = { inc: (n: number) => n + 1, dec: (n: number) => n - 1 };",
+        ),
+        [[1, 0]],
+      ),
+    ).toEqual([
+      ["dec", 0, 1, 0],
+      ["inc", 0, 1, 0],
+    ]);
+  });
+
+  it("6. a module-level DA line is owned by nothing", async () => {
+    expect(
+      await ownership(
+        source("const x = 1;", "export function a() {", "  return x;", "}"),
+        [
+          [1, 1],
+          [3, 0],
+        ],
+      ),
+    ).toEqual([["a", 0, 1, 0]]);
+  });
+
+  it("a three-level chain: a line interior to b and first of c belongs to b and c, not a", async () => {
+    expect(
+      await ownership(
+        source(
+          "export function a() {",
+          "  function b() {",
+          "    const c = () => {",
+          "      return 1;",
+          "    };",
+          "    return c();",
+          "  }",
+          "  return b();",
+          "}",
+        ),
+        [
+          [3, 1],
+          [4, 0],
+          [8, 1],
+        ],
+      ),
+    ).toEqual([
+      ["a", 1, 1, 100],
+      ["b", 1, 1, 100],
+      ["c", 1, 2, 50],
+    ]);
+  });
+});
+
+describe("lcov degradation ladder (spec 006 FR-004, FR-005; US3 scenarios 1-6)", () => {
+  it("a tracefile over 16 MiB is never opened: empty coverage plus the reader's one line", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": "",
+    });
+    await truncate(join(root, "coverage", "lcov.info"), 16 * 1024 * 1024 + 1);
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe(
+      "reading-stone: skipping coverage/lcov.info: exceeds 16 MiB size limit\n",
+    );
+  });
+
+  it("a symlinked tracefile is a bounded-reader skip", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "real.info": lcovRecord("src/a.ts", [[2, 1]]),
+    });
+    await mkdir(join(root, "coverage"), { recursive: true });
+    await symlink(join(root, "real.info"), join(root, "coverage", "lcov.info"));
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe("reading-stone: skipping coverage/lcov.info: symlink\n");
+  });
+
+  it("invalid UTF-8 is a bounded-reader skip", async () => {
+    const root = await makeTree({ "src/a.ts": SIMPLE_SOURCE });
+    await mkdir(join(root, "coverage"), { recursive: true });
+    await writeFile(
+      join(root, "coverage", "lcov.info"),
+      Buffer.from([0x53, 0x46, 0x3a, 0xff]),
+    );
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe(
+      "reading-stone: skipping coverage/lcov.info: decode error\n",
+    );
+  });
+
+  it("an empty tracefile is silent", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": "",
+    });
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe("");
+  });
+
+  it.skipIf(runningAsRoot)(
+    "records present, none conforming: one line, and the analysis pipeline never starts",
+    async () => {
+      // A locked source would make the pipeline write its own skip line;
+      // its absence proves prepareAnalysis never ran (FR-005).
+      const root = await makeTree({
+        "src/locked.ts": SIMPLE_SOURCE,
+        "coverage/lcov.info": "SF:src/locked.ts\nDA:x,1\nend_of_record\n",
+      });
+      const locked = join(root, "src", "locked.ts");
+      await chmod(locked, 0o000);
+      try {
+        const run = await coverageTree(root);
+        expect(run.entries).toEqual([]);
+        expect(run.stderr()).toBe(
+          "reading-stone: skipping coverage/lcov.info: no conforming records\n",
+        );
+      } finally {
+        await chmod(locked, 0o600);
+      }
+    },
+  );
+
+  it("one malformed record among good ones: the good ones report, silently", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "src/b.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": `${lcovRecord("src/a.ts", [[2, 1]])}SF:src/b.ts\nDA:2,-1\nend_of_record\n`,
+    });
+    const run = await coverageTree(root);
+    expect(run.entries.map((entry) => entry.file)).toEqual(["src/a.ts"]);
+    expect(run.stderr()).toBe("");
+  });
+
+  it("an unterminated final record is dropped with one line while complete records report", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "src/b.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": `${lcovRecord("src/a.ts", [[2, 1]])}SF:src/b.ts\nDA:2,1\n`,
+    });
+    const run = await coverageTree(root);
+    expect(run.entries.map((entry) => entry.file)).toEqual(["src/a.ts"]);
+    expect(run.stderr()).toBe(
+      "reading-stone: skipping coverage/lcov.info: unterminated final record\n",
+    );
+  });
+
+  it("a lone unterminated record is truncation, not an emitter mismatch: only the unterminated line", async () => {
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info": "SF:src/a.ts\nDA:2,1\n",
+    });
+    const run = await coverageTree(root);
+    expect(run.entries).toEqual([]);
+    expect(run.stderr()).toBe(
+      "reading-stone: skipping coverage/lcov.info: unterminated final record\n",
+    );
+  });
+
+  it("a file over the distinct-DA-line cap is skipped with the record-budget line", async () => {
+    const flood = Array.from({ length: 50_001 }, (_, index) => [index + 1, 1] as const);
+    const root = await makeTree({
+      "src/a.ts": SIMPLE_SOURCE,
+      "src/flood.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info":
+        lcovRecord("src/flood.ts", flood) + lcovRecord("src/a.ts", [[2, 1]]),
+    });
+    const run = await coverageTree(root);
+    expect(run.entries.map((entry) => entry.file)).toEqual(["src/a.ts"]);
+    expect(run.stderr()).toBe(
+      "reading-stone: skipping src/flood.ts: coverage record budget exceeded\n",
+    );
+  });
+
+  it("the shared work budget skips a file that would exceed the remainder; later smaller files still report", {
+    timeout: 60_000,
+  }, async () => {
+    const functions = (count: number): string =>
+      source(
+        ...Array.from(
+          { length: count },
+          (_, index) => `export function f${index}() {}`,
+        ),
+      );
+    const manyLines = Array.from(
+      { length: 50_000 },
+      (_, index) => [index + 1, 0] as const,
+    );
+    // Charged in sorted relPath order: a (50,000 × 400 = 20M) fits, b
+    // (50,000 × 200 = 10M) exceeds the 5M remainder, c (1 × 1) fits.
+    const root = await makeTree({
+      "src/a.ts": functions(400),
+      "src/b.ts": functions(200),
+      "src/c.ts": SIMPLE_SOURCE,
+      "coverage/lcov.info":
+        lcovRecord("src/c.ts", [[2, 1]]) +
+        lcovRecord("src/b.ts", manyLines) +
+        lcovRecord("src/a.ts", manyLines),
+    });
+    const run = await coverageTree(root);
+    const files = [...new Set(run.entries.map((entry) => entry.file))];
+    expect(files).toEqual(["src/a.ts", "src/c.ts"]);
+    expect(run.stderr()).toBe(
+      "reading-stone: skipping src/b.ts: attribution work budget exceeded\n",
+    );
+  });
 });

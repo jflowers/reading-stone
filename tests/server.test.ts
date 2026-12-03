@@ -1010,6 +1010,38 @@ describe("server: coverage", () => {
     expect(responses[0]?.result).toEqual({ functions: expectedEntries });
     expect(stderr).toBe("");
   });
+
+  // Spec 006 T005 (FR-001, FR-003, FR-006): with no Istanbul artifact, a
+  // Bun-shaped coverage/lcov.info answers the same method, wire shape
+  // unchanged. The counts are spec 006 US2 scenario 2's normative values:
+  // outer owns lines 2 and 5 (both hit), inner owns lines 2 and 3 (one
+  // hit), line 3 being strictly interior to inner.
+  it("answers from coverage/lcov.info with a byte-identical golden response (spec 006)", async () => {
+    const root = await fixtureTree({
+      "src/outer.ts": [
+        "export function outer() {",
+        "  const inner = () => {",
+        "    return 1;",
+        "  };",
+        "  return inner();",
+        "}",
+        "",
+      ].join("\n"),
+      "coverage/lcov.info":
+        "TN:\nSF:src/outer.ts\nFNF:2\nFNH:1\nDA:2,1\nDA:3,0\nDA:5,1\nLF:3\nLH:2\nend_of_record\n",
+    });
+    const line = request(49, "coverage", { root_path: root });
+    const { responses, rawLines, stderr } = await drive([line, line]);
+    expect(rawLines).toHaveLength(2);
+    expect(rawLines[0]).toBe(rawLines[1]);
+    expect(rawLines[0]).toBe(
+      '{"id":49,"jsonrpc":"2.0","result":{"functions":[' +
+        '{"covered_stmts":2,"end_line":6,"file":"src/outer.ts","function":"outer","percentage":100,"start_line":1,"total_stmts":2},' +
+        '{"covered_stmts":1,"end_line":4,"file":"src/outer.ts","function":"inner","percentage":50,"start_line":2,"total_stmts":2}]}}',
+    );
+    expect(responses[0]?.id).toBe(49);
+    expect(stderr).toBe("");
+  });
 });
 
 // T026 (spec 003; US2 tests; FR-014/FR-015; SC-005/SC-006; contracts/
