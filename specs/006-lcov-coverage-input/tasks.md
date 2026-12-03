@@ -87,9 +87,9 @@ description: "Task list for lcov coverage input"
 
 ## Phase 6: Polish & bookkeeping
 
-- [ ] T013 [P] Update README.md (FR-007): the "Coverage semantics" bullet names both artifacts, Istanbul precedence, line-based lcov counts, and that the lcov path runs the analysis pipeline; the per-request cost bullet no longer calls every `coverage` request cheap; the empty-coverage paragraph names `bun test --coverage --coverage-reporter=lcov` and node:test's lcov reporter alongside the Istanbul reporter; the read-don't-run paragraph names lcov
-- [ ] T014 [P] Update specs/002-analysis-engine/spec.md FR-023–FR-026 and Assumption 5, and specs/002-analysis-engine/contracts/coverage.md, each with a one-line "Amended by spec 006 (lcov input)" pointer to specs/006-lcov-coverage-input/ (FR-008)
-- [ ] T015 [P] Update AGENTS.md project structure: add `src/lcov.ts` (lcov tracefile parser) and describe `src/coverage.ts` as the Istanbul + lcov coverage parser; "Coverage data parsing" responsibility unchanged
+- [x] T013 [P] Update README.md (FR-007): the "Coverage semantics" bullet names both artifacts, Istanbul precedence, line-based lcov counts, and that the lcov path runs the analysis pipeline; the per-request cost bullet no longer calls every `coverage` request cheap; the empty-coverage paragraph names `bun test --coverage --coverage-reporter=lcov` and node:test's lcov reporter alongside the Istanbul reporter; the read-don't-run paragraph names lcov
+- [x] T014 [P] Update specs/002-analysis-engine/spec.md FR-023–FR-026 and Assumption 5, and specs/002-analysis-engine/contracts/coverage.md, each with a one-line "Amended by spec 006 (lcov input)" pointer to specs/006-lcov-coverage-input/ (FR-008)
+- [x] T015 [P] Update AGENTS.md project structure: add `src/lcov.ts` (lcov tracefile parser) and describe `src/coverage.ts` as the Istanbul + lcov coverage parser; "Coverage data parsing" responsibility unchanged
 - [ ] T016 Run quickstart.md steps 1–5 against the built server and confirm the expected output; run step 6 (SC-005) against one target `bun:test` repository with gaze 2.7.1 and record the result in the implementation PR description
 - [ ] T017 CI parity gate: `npx biome check src/ tests/`, `npm run build`, `npx vitest run --coverage` at the protected 85% thresholds (SC-006) — never lower a gate
 - [ ] T018 Run `uf.review-council` before opening the implementation PR (AGENTS.md Review Council Gate)
