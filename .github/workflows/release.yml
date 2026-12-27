@@ -55,8 +55,8 @@ jobs:
     uses: jflowers/ship/.github/workflows/npm-release.yml@89679f740f9a24b84eeb70d28ccefec616313f01 # v0.13.0
     with:
       tag: ${{ inputs.tag }}
-      # Job names from ci.yml's node-version matrix.
-      ci_checks: '["test (22)", "test (24)"]'
+      # Check names from ci.yml jobs.
+      ci_checks: '["test (22)", "test (24)", "gaze gate"]'
       version_from: tag
       # Always staged, never `npm publish` (ship's default for a package in
       # an organization, stated here because the release spec requires it).

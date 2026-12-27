@@ -11,7 +11,7 @@ The repository SHALL provide `.github/workflows/release.yml`, triggered only by 
 
 #### Scenario: A valid run tags and stages
 
-- **WHEN** a maintainer runs the workflow from `main` with `tag` `vX.Y.Z`, `vX.Y.Z` does not exist and is newer than the latest tag, and `test (22)` and `test (24)` passed on `HEAD`
+- **WHEN** a maintainer runs the workflow from `main` with `tag` `vX.Y.Z`, `vX.Y.Z` does not exist and is newer than the latest tag, and `test (22)`, `test (24)`, and `gaze gate` passed on `HEAD`
 - **THEN** the preflight creates the annotated tag `vX.Y.Z` at `HEAD`. After environment approval, the stage job checks out the tag, runs the CI gates (`npm ci`, `npx biome check src/ tests/`, `npm run build`, `npx vitest run --coverage`) on it as committed, sets the package version to `X.Y.Z` without committing, and stages `reading-stone@X.Y.Z` with provenance, awaiting maintainer 2FA approval
 
 #### Scenario: The staged version is the tag
