@@ -138,7 +138,8 @@ reading-stone/
 ├── tests/                   # Vitest suites (tests/signals/ and tests/quality/ mirror their src/ trees one-to-one; tests/doc-coverage.test.ts and tests/cognitive.test.ts mirror src/doc-coverage.ts and src/cognitive.ts)
 ├── docs/
 │   └── effect-disposition.md  # 48-type disposition table (tier, disposition, TypeScript mapping, rationale)
-├── .github/workflows/       # CI: biome, tsc, vitest gates
+├── .github/workflows/       # CI: biome, tsc, vitest and Gaze gates
+├── .gaze.yaml               # Gaze gate thresholds (protected)
 ├── openspec/                # OpenSpec changes and specs
 ├── package.json
 ├── README.md
@@ -175,6 +176,17 @@ node dist/main.js --stdio
 - `biome check` -- lint and formatting must pass, not auto-fix
 - `tsc` strict build -- type checking must pass
 - `npm ci` -- lockfile integrity
+- Gaze gate -- on every code PR, `ci.yml`'s `gaze gate` job (Gaze's
+  reusable gate, pinned to a release) scores `./src/...` at the PR and
+  at its base commit with the PR's analyzer build and fails on any
+  function the PR adds with a CRAP or GazeCRAP score above 15, or makes
+  worse on a metric now above 15. The thresholds are
+  `baseline.new_function_threshold` and
+  `baseline.new_function_gaze_crap_threshold` in `.gaze.yaml`; agents
+  MUST NOT raise them. The gate fails when either side's coverage is
+  missing, and `CI OK` fails a code PR whose gate did not succeed. It
+  does not run on pushes to main, so `release.yml` waits for `CI OK`
+  there instead.
 
 ## Core Mission
 

@@ -1,8 +1,9 @@
 # This workflow runs lint, type checking, and tests with coverage on
 # every push and pull request to main, then runs Gaze on reading-stone's
-# own src/ with the analyzer built from the same commit: a required
-# CRAPload/GazeCRAPload gate, a report-only self-report, and Gaze's AI
-# report where the opencode secret is available.
+# own src/ with the analyzer built from the same commit: on code PRs a
+# required gate that judges only the functions the PR added or made
+# worse, against the PR's base commit; a report-only self-report; and
+# Gaze's AI report where the opencode secret is available.
 name: ci
 
 on:
@@ -48,11 +49,20 @@ jobs:
       - run: npx vitest run --coverage
       # The gaze jobs read this run's coverage instead of re-running tests.
       # upload-artifact strips the common parent directory, so stage the
-      # file to keep its coverage/ prefix: both jobs download into the
-      # workspace root, where the analyzer reads coverage/coverage-final.json.
+      # file to keep its coverage/ prefix: the jobs download into the
+      # checkout root, where the analyzer reads coverage/coverage-final.json.
+      # vitest keys files by absolute path; the gate analyzes the base in
+      # a worktree elsewhere, where the analyzer would drop absolute keys,
+      # so both sides key files relative to the checkout root. Keep this
+      # step the same as base-coverage's.
       - name: Stage coverage for the gaze jobs
         if: matrix.node-version == '24'
-        run: mkdir -p "$RUNNER_TEMP/gaze-artifact/coverage" && cp coverage/coverage-final.json "$RUNNER_TEMP/gaze-artifact/coverage/"
+        run: |
+          mkdir -p "$RUNNER_TEMP/gaze-artifact/coverage"
+          jq --arg root "$GITHUB_WORKSPACE/" 'with_entries(.key |= ltrimstr($root) | .value.path |= ltrimstr($root))' \
+            coverage/coverage-final.json > "$RUNNER_TEMP/gaze-artifact/coverage/coverage-final.json"
+          jq -e 'length > 0 and (keys | all(startswith("/") | not))' "$RUNNER_TEMP/gaze-artifact/coverage/coverage-final.json" > /dev/null \
+            || { echo "::error::coverage-final.json is empty or keys files outside the checkout"; exit 1; }
       - name: Upload coverage for the gaze jobs
         if: matrix.node-version == '24'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -63,75 +73,69 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Required Gaze gate: gaze crap over the test job's coverage with
-  # whole-repo CRAPload and GazeCRAPload limits. No AI, no secrets, so it
-  # also runs on fork PRs. Move to the per-change gate asked for in
-  # unbound-force/gaze#563 once it is released.
-  gaze-gate:
-    name: gaze gate
-    needs: test
+  # The gate compares the PR's coverage with its base commit's, so the
+  # base runs the same test command on the same Node version, alongside
+  # the test matrix. Pull requests only: the gate does not run on pushes.
+  base-coverage:
+    name: base coverage
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-    env:
-      GAZE_VERSION: v2.8.0
-      # What main measured at cc709a7 with GAZE_VERSION, no headroom.
-      # Lower these when main improves; raising them needs a reason.
-      MAX_CRAPLOAD: "10"
-      MAX_GAZE_CRAPLOAD: "170"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: npm run build
-      - name: Download coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - run: npx vitest run --coverage
+      # The same staging as the test job's (see there).
+      - name: Stage coverage for the gaze gate
+        run: |
+          mkdir -p "$RUNNER_TEMP/gaze-artifact/coverage"
+          jq --arg root "$GITHUB_WORKSPACE/" 'with_entries(.key |= ltrimstr($root) | .value.path |= ltrimstr($root))' \
+            coverage/coverage-final.json > "$RUNNER_TEMP/gaze-artifact/coverage/coverage-final.json"
+          jq -e 'length > 0 and (keys | all(startswith("/") | not))' "$RUNNER_TEMP/gaze-artifact/coverage/coverage-final.json" > /dev/null \
+            || { echo "::error::coverage-final.json is empty or keys files outside the checkout"; exit 1; }
+      - name: Upload base coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage
-          path: .
-      - name: Check coverage is present
-        run: test -s coverage/coverage-final.json || { echo "::error::coverage/coverage-final.json is missing or empty"; exit 1; }
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.25"
-          cache: false
-      - name: Install gaze
-        run: |
-          go install "github.com/unbound-force/gaze/v2/cmd/gaze@${GAZE_VERSION}"
-          gaze --version
-      - name: Put the built analyzer on PATH
-        run: |
-          chmod +x dist/main.js
-          mkdir -p "$RUNNER_TEMP/analyzer-bin"
-          ln -s "$GITHUB_WORKSPACE/dist/main.js" "$RUNNER_TEMP/analyzer-bin/gaze-analyzer-typescript"
-          echo "$RUNNER_TEMP/analyzer-bin" >> "$GITHUB_PATH"
-      # gaze crap writes its JSON even when a limit fails, so check that
-      # the scores are a measurement before taking its exit status: an
-      # analyzer that read no coverage scores every function at 0%, and a
-      # missing GazeCRAPload would make --max-gaze-crapload a no-op.
-      - name: Gaze gate
-        run: |
-          set +e
-          gaze crap ./src/... --analyzer gaze-analyzer-typescript --format=json \
-            --max-crapload="$MAX_CRAPLOAD" --max-gaze-crapload="$MAX_GAZE_CRAPLOAD" > gaze-crap.json
-          status=$?
-          set -e
-          jq -e '.summary.total_functions > 0' gaze-crap.json > /dev/null \
-            || { echo "::error::gaze crap scored no functions"; exit 1; }
-          jq -e '.summary.avg_line_coverage > 0' gaze-crap.json > /dev/null \
-            || { echo "::error::the analyzer read no coverage: every function is at 0% line coverage"; exit 1; }
-          jq -e '.summary.gaze_crapload | type == "number"' gaze-crap.json > /dev/null \
-            || { echo "::error::gaze crap produced no GazeCRAPload"; exit 1; }
-          jq -r --arg c "$MAX_CRAPLOAD" --arg g "$MAX_GAZE_CRAPLOAD" \
-            '.summary | "CRAPload \(.crapload)/\($c), GazeCRAPload \(.gaze_crapload)/\($g), avg line coverage \(.avg_line_coverage)%"' \
-            gaze-crap.json | tee -a "$GITHUB_STEP_SUMMARY"
-          exit "$status"
+          name: base-coverage
+          path: ${{ runner.temp }}/gaze-artifact
+          if-no-files-found: error
+          retention-days: 7
+
+  # Required Gaze gate (unbound-force/gaze#563): scores the PR and its
+  # base commit with the same gaze and this PR's analyzer build, and fails
+  # only on functions the PR added over a threshold or made worse past
+  # one. The thresholds are .gaze.yaml's baseline.new_function_threshold
+  # and baseline.new_function_gaze_crap_threshold. It fails, rather than
+  # passes, on missing coverage on either side. No AI, no secrets, so it
+  # also gates fork PRs. Code PRs only: chore PRs and pushes skip it, and
+  # CI OK fails a code PR whose gate did not succeed, including when a
+  # coverage job failed and the gate was skipped.
+  # Bump the SHA, its comment and gaze-version with GAZE_VERSION below.
+  gaze-gate:
+    name: gaze gate
+    needs: [scope, test, base-coverage]
+    if: github.event_name == 'pull_request' && needs.scope.outputs.code == 'true'
+    permissions:
+      contents: read
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea # v2.11.0
+    with:
+      coverage-artifact: coverage
+      base-coverage-artifact: base-coverage
+      gaze-version: v2.11.0
+      analyzer: gaze-analyzer-typescript
+      packages: ./src/...
+      node-version: "24"
+      # Score both sides with this PR's analyzer build: put its
+      # gaze-analyzer-typescript bin on PATH (npm link sets the exec bit).
+      setup: npm ci && npm run build && npm link
 
   # Gaze self-report (openspec ci-gaze-report). Report-only: no thresholds,
   # no AI adapter, no secrets, so it also runs on fork PRs, where the
@@ -144,7 +148,7 @@ jobs:
     permissions:
       contents: read
     env:
-      GAZE_VERSION: v2.8.0
+      GAZE_VERSION: v2.11.0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,7 +169,10 @@ jobs:
         run: test -s coverage/coverage-final.json || { echo "::error::coverage/coverage-final.json is missing or empty"; exit 1; }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.25"
+          # gaze v2.11.0 needs Go 1.27.5; setup-go v7 sets
+          # GOTOOLCHAIN=local, so resolve the newest patch.
+          go-version: "1.27"
+          check-latest: true
           cache: false
       - name: Install gaze
         run: |
@@ -200,10 +207,10 @@ jobs:
     needs: test
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@2f75152ccafe997649fa788a3e7e0a34d74effd5 # v2.8.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea # v2.11.0
     with:
       coverage-artifact: coverage
-      gaze-version: v2.8.0
+      gaze-version: v2.11.0
       analyzer: gaze-analyzer-typescript
       packages: ./src/...
       node-version: "24"
@@ -214,28 +221,34 @@ jobs:
       opencode-config: ${{ secrets.OPENCODE_CONFIG_CONTENT }}
 
   # The one required check: a skipped matrix reports no per-leg checks, so
-  # this always runs and fails unless scope succeeded and the test matrix
-  # and gaze gate passed (code PRs) or were skipped (chore PRs).
+  # this always runs. It fails unless scope succeeded and, on code PRs, the
+  # test matrix, the base coverage and the gaze gate succeeded; on pushes
+  # the test matrix succeeded and the PR-only jobs were skipped; on chore
+  # PRs everything was skipped. A skipped or cancelled gate on a code PR
+  # fails it.
   ci-ok:
     name: CI OK
-    needs: [scope, test, gaze-gate]
+    needs: [scope, test, base-coverage, gaze-gate]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
+          EVENT: ${{ github.event_name }}
           SCOPE: ${{ needs.scope.result }}
           CODE: ${{ needs.scope.outputs.code }}
           TEST: ${{ needs.test.result }}
+          BASE: ${{ needs.base-coverage.result }}
           GATE: ${{ needs.gaze-gate.result }}
         run: |
-          [ "$SCOPE" = success ] || { echo "::error::scope: $SCOPE"; exit 1; }
-          case "$CODE" in
-            true)
-              [ "$TEST" = success ] || { echo "::error::test: $TEST"; exit 1; }
-              [ "$GATE" = success ] || { echo "::error::gaze gate: $GATE"; exit 1; } ;;
-            false)
-              [ "$TEST" = skipped ] || { echo "::error::test: $TEST"; exit 1; }
-              [ "$GATE" = skipped ] || { echo "::error::gaze gate: $GATE"; exit 1; } ;;
-            *) echo "::error::scope code '$CODE'"; exit 1 ;;
+          expect() { [ "$2" = "$3" ] || { echo "::error::$1: $2 (expected $3)"; exit 1; }; }
+          expect scope "$SCOPE" success
+          case "$EVENT:$CODE" in
+            pull_request:true) want_test=success want_pr=success ;;
+            pull_request:false) want_test=skipped want_pr=skipped ;;
+            *:true) want_test=success want_pr=skipped ;;
+            *) echo "::error::event '$EVENT', scope code '$CODE'"; exit 1 ;;
           esac
+          expect test "$TEST" "$want_test"
+          expect "base coverage" "$BASE" "$want_pr"
+          expect "gaze gate" "$GATE" "$want_pr"

@@ -1,0 +1,9 @@
+# Gaze configuration for reading-stone's own CI (.github/workflows/ci.yml).
+baseline:
+  # The gaze gate fails a pull request that adds a function scoring above
+  # these, or makes a function worse on a metric now above them. Gaze's
+  # default is 30; 15 keeps the gate as strict as the whole-repo
+  # CRAPload/GazeCRAPload limits it replaced, which counted functions
+  # scoring 15 or more. Protected gate values: raising them needs a reason.
+  new_function_threshold: 15
+  new_function_gaze_crap_threshold: 15
