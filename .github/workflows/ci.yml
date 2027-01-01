@@ -125,11 +125,11 @@ jobs:
     if: github.event_name == 'pull_request' && needs.scope.outputs.code == 'true'
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea # v2.11.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml@5583b130748915abf92643a350690c33f2eb4e11 # v2.11.1
     with:
       coverage-artifact: coverage
       base-coverage-artifact: base-coverage
-      gaze-version: v2.11.0
+      gaze-version: v2.11.1
       analyzer: gaze-analyzer-typescript
       packages: ./src/...
       node-version: "24"
@@ -148,7 +148,7 @@ jobs:
     permissions:
       contents: read
     env:
-      GAZE_VERSION: v2.11.0
+      GAZE_VERSION: v2.11.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,7 +169,7 @@ jobs:
         run: test -s coverage/coverage-final.json || { echo "::error::coverage/coverage-final.json is missing or empty"; exit 1; }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          # gaze v2.11.0 needs Go 1.27.5; setup-go v7 sets
+          # gaze v2.11.1 needs Go 1.27.5; setup-go v7 sets
           # GOTOOLCHAIN=local, so resolve the newest patch.
           go-version: "1.27"
           check-latest: true
@@ -207,10 +207,10 @@ jobs:
     needs: test
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea # v2.11.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@5583b130748915abf92643a350690c33f2eb4e11 # v2.11.1
     with:
       coverage-artifact: coverage
-      gaze-version: v2.11.0
+      gaze-version: v2.11.1
       analyzer: gaze-analyzer-typescript
       packages: ./src/...
       node-version: "24"
